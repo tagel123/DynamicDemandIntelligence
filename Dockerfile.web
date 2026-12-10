@@ -1,0 +1,12 @@
+# Render web service image: seeds the synthetic demo season, then serves the
+# Flask wrapper with gunicorn on $PORT. The CLI-only image stays in ./Dockerfile.
+FROM python:3.12-slim
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY ddi ./ddi
+COPY webapp ./webapp
+RUN pip install --no-cache-dir ".[web]"
+ENV DDI_DATA_DIR=/data \
+    DDI_DATABASE_URL=sqlite:////data/ddi.db \
+    PYTHONUNBUFFERED=1
+CMD ["sh", "-c", "python -m webapp.seed && exec gunicorn webapp.app:app --bind 0.0.0.0:${PORT:-10000} --workers 1 --threads 4 --timeout 300"]

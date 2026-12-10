@@ -1,0 +1,25 @@
+# Render Blueprint for the DDI Pilot web service.
+# Docs: https://render.com/docs/blueprint-spec
+#
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo, or use the
+# one-click link in README.md ("Deploy on Render").
+#
+# The service seeds the synthetic demo season (webapp/seed.py) at startup and
+# serves the status dashboard + API (webapp/app.py). Free plan has an ephemeral
+# disk: the store re-seeds after every restart; attach a disk or point
+# DDI_DATABASE_URL at a Render PostgreSQL database for real pilot data.
+services:
+  - type: web
+    name: ddi-pilot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.web
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DDI_DATA_DIR
+        value: /data
+      - key: DDI_DATABASE_URL
+        value: sqlite:////data/ddi.db
+      - key: PYTHONUNBUFFERED
+        value: "1"

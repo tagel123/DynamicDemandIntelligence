@@ -95,6 +95,29 @@ Nightly backups: `scripts/backup.sh` (restore-test it before the capture window
 and before planting, NFR5). Host on an EABC server or an in-country host by
 default (plan §11.2, Proclamation 1321/2024).
 
+## Deploy on Render
+
+The repo ships a Render blueprint (`render.yaml` + `Dockerfile.web`) that runs the
+system as a web service: the container seeds the synthetic demo season at startup
+and serves a status dashboard plus the API below. The production store stays the
+docker compose stack above; the Render service is the hosted demo/report view.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/tagel123/DynamicDemandIntelligence)
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Liveness probe |
+| `POST /demo/run?seed=42` | Re-run the full synthetic season (S1–S11) |
+| `GET /api/summary` | Last run summary (text) |
+| `GET /api/eval` | Evaluation JSON (M1–M3, backtests, loads) |
+| `GET /api/numbers` | Tested demand numbers per district-product |
+| `GET /api/report` | Weekly monitoring report, week 4 (markdown) |
+| `GET /worksheet` | Allocation worksheet XLSX download |
+
+On the free plan the disk is ephemeral: the store re-seeds after every restart.
+For real pilot data, attach a persistent disk or point `DDI_DATABASE_URL` at a
+Render PostgreSQL database (then use `ddi load ...` as in "Operating a season").
+
 ## Not built or not verified yet
 
 - Docker images and the PostgreSQL path have not been run here (no Docker
