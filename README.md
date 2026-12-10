@@ -98,9 +98,11 @@ default (plan §11.2, Proclamation 1321/2024).
 ## Deploy on Render
 
 The repo ships a Render blueprint (`render.yaml` + `Dockerfile.web`) that runs the
-system as a web service: the container seeds the synthetic demo season at startup
-and serves a status dashboard plus the API below. The production store stays the
-docker compose stack above; the Render service is the hosted demo/report view.
+system as a web service: the container seeds the synthetic demo season and a
+synthetic farmer cohort at startup, then serves a dashboard (headline metrics,
+SVG charts, farmer demand registry) plus the API below. The production store
+stays the docker compose stack above; the Render service is the hosted
+demo/report view.
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/tagel123/DynamicDemandIntelligence)
 
@@ -108,15 +110,25 @@ docker compose stack above; the Render service is the hosted demo/report view.
 |---|---|
 | `GET /health` | Liveness probe |
 | `POST /demo/run?seed=42` | Re-run the full synthetic season (S1–S11) |
+| `GET /api/farmers` | Farmer registry: stats + rows (JSON) |
+| `POST /api/farmers/register` | Register farmer demand (JSON body, validated against districts/products) |
+| `GET /api/farmers/export.csv` | Registry as CSV download |
 | `GET /api/summary` | Last run summary (text) |
 | `GET /api/eval` | Evaluation JSON (M1–M3, backtests, loads) |
 | `GET /api/numbers` | Tested demand numbers per district-product |
 | `GET /api/report` | Weekly monitoring report, week 4 (markdown) |
 | `GET /worksheet` | Allocation worksheet XLSX download |
 
-On the free plan the disk is ephemeral: the store re-seeds after every restart.
-For real pilot data, attach a persistent disk or point `DDI_DATABASE_URL` at a
-Render PostgreSQL database (then use `ddi load ...` as in "Operating a season").
+The dashboard's **Register farmer demand** button opens a validated form (name,
+district, product, quintals, planting week, channel); entries land in the
+`farmer_demand` SQLite table (`$DDI_DATA_DIR/farmers.db`) and refresh the stats
+and charts in place. Aggregating registrations into district pre-orders
+(`assessment` / `preorders`) for the forecasting engine is future work.
+
+On the free plan the disk is ephemeral: the store and the registry re-seed after
+every restart. For real pilot data, attach a persistent disk or point
+`DDI_DATABASE_URL` at a Render PostgreSQL database (then use `ddi load ...` as
+in "Operating a season").
 
 ## Not built or not verified yet
 
