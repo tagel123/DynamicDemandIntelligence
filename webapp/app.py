@@ -16,6 +16,7 @@ from flask import Flask, Response, jsonify, render_template_string, request, sen
 
 from ddi.demo import run_demo
 from webapp import farmers as fm
+from webapp import forecast as fc
 
 DATA_DIR = Path(os.environ.get("DDI_DATA_DIR", "/tmp/ddi-data"))
 SEASON = 2026
@@ -167,6 +168,14 @@ PAGE = """<!doctype html>
       <div class="s">of {{ districts|length }} pilot districts</div></div>
     <div class="card"><div class="k">Average demand</div><div class="v" id="f-avg">&ndash;</div>
       <div class="s">quintals per farmer</div></div>
+    <div class="card"><div class="k">Land registered</div><div class="v" id="f-land">&ndash;</div>
+      <div class="s">hectares cultivated, total</div></div>
+    <div class="card"><div class="k">Average plot</div><div class="v" id="f-avg-land">&ndash;</div>
+      <div class="s">hectares per farmer</div></div>
+    <div class="card"><div class="k">Irrigated area</div><div class="v" id="f-irr">&ndash;</div>
+      <div class="s">hectares reported irrigated</div></div>
+    <div class="card"><div class="k">Application intensity</div><div class="v" id="f-intensity">&ndash;</div>
+      <div class="s">quintals per hectare</div></div>
   </div>
 
   <div class="charts" style="margin-top:14px">
@@ -178,6 +187,10 @@ PAGE = """<!doctype html>
       <div class="chart-scroll" id="c-stockouts"></div></div>
     <div class="card chartcard"><h3>Backtest WMAPE by forecast method</h3>
       <div class="chart-scroll" id="c-backtest"></div></div>
+    <div class="card chartcard"><h3>Forecast demand by district (P50, quintals)</h3>
+      <div class="chart-scroll" id="c-forecast"></div></div>
+    <div class="card chartcard"><h3>Weekly uptake forecast (quintals)</h3>
+      <div class="chart-scroll" id="c-weekly"></div></div>
   </div>
 
   <h2>Registry entries</h2>
@@ -189,12 +202,28 @@ PAGE = """<!doctype html>
   <div class="table-scroll">
     <table id="registry">
       <thead><tr><th>ID</th><th>Farmer</th><th>Phone</th><th>District</th><th>Kebele</th>
-        <th>Product</th><th>Demand (qtl)</th><th>Planting</th><th>Channel</th><th>Status</th>
-        <th>Registered</th></tr></thead>
+        <th>Product</th><th>Demand (qtl)</th><th>Land (ha)</th><th>Irrigated (ha)</th>
+        <th>Planting</th><th>Channel</th><th>Status</th><th>Registered</th></tr></thead>
       <tbody id="reg-body"></tbody>
     </table>
   </div>
   <p class="tag" id="reg-empty" style="display:none">No entries match the search.</p>
+
+  <h2>Demand forecast (from registry)</h2>
+  <p class="tag" style="margin-top:0" id="fc-note">Loading assumptions&hellip;</p>
+  <div class="table-scroll">
+    <table id="forecast">
+      <thead><tr><th>District</th><th>Product</th><th>Registered (qtl)</th>
+        <th>Expansion (qtl)</th><th>Land-based (qtl)</th><th>Forecast P50 (qtl)</th>
+        <th>Engine tested (qtl)</th><th>P50 / engine</th></tr></thead>
+      <tbody id="fc-body"></tbody>
+    </table>
+  </div>
+  <p class="tag">The expansion method scales the registered sample to the district household
+    estimate; the land method multiplies the estimated cultivated area by the observed
+    application intensity (quintals per hectare). The forecast P50 is their average
+    (land method only for districts without registrations). Engine tested numbers come
+    from the DDI forecasting engine run (<code>tested_numbers.csv</code>).</p>
 
   <h2>API</h2>
   <table style="min-width:0">
@@ -204,6 +233,7 @@ PAGE = """<!doctype html>
     <tr><td><code>GET /api/farmers</code></td><td>Farmer registry: stats + rows (JSON)</td></tr>
     <tr><td><code>POST /api/farmers/register</code></td><td>Register farmer demand (JSON body, validated)</td></tr>
     <tr><td><code>GET /api/farmers/export.csv</code></td><td>Registry as CSV download</td></tr>
+    <tr><td><code>GET /api/forecast</code></td><td>District demand forecast from the registry (JSON; <code>?hh_per_district=</code> adjusts the household assumption)</td></tr>
     <tr><td><code>GET /api/summary</code></td><td>Last run summary (text)</td></tr>
     <tr><td><code>GET /api/eval</code></td><td>Evaluation JSON (M1&ndash;M3, backtests, loads)</td></tr>
     <tr><td><code>GET /api/numbers</code></td><td>Tested demand numbers per district-product</td></tr>
@@ -213,14 +243,16 @@ PAGE = """<!doctype html>
 
   <footer>DDI Pilot &middot; KAMA Open Innovation Challenge EABC-01 &middot; seeds the demo season and a
   synthetic farmer cohort at startup; on ephemeral hosts the data re-seeds after each restart.
-  Farmer registrations collected here are stored in the instance database.</footer>
+  Farmer registrations collected here are stored in the instance database; the district
+  demand forecast derived from them uses demo household assumptions.</footer>
 </main>
 
 <div class="modal-backdrop" id="modal">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <h2 id="modal-title">Register farmer demand</h2>
     <p class="tag" style="margin-top:0">Pre-season demand capture for a single farmer. Entries are
-      validated against the pilot district and product lists.</p>
+      validated against the pilot district and product lists; land size feeds the
+      district demand forecast below.</p>
     <form id="reg-form">
       <div class="fgrid">
         <div class="field"><label class="req" for="r-name">Farmer name</label>
@@ -235,6 +267,10 @@ PAGE = """<!doctype html>
           <select id="r-product" name="product_code" required></select></div>
         <div class="field"><label class="req" for="r-qty">Demand (quintals)</label>
           <input id="r-qty" name="demand_qty" type="number" min="0.5" max="1000" step="0.5" required placeholder="e.g. 12.5"></div>
+        <div class="field"><label for="r-land">Land size (ha)</label>
+          <input id="r-land" name="land_size_ha" type="number" min="0.25" max="50" step="0.25" placeholder="e.g. 1.5"></div>
+        <div class="field"><label for="r-irr">Irrigated area (ha)</label>
+          <input id="r-irr" name="land_irrigated_ha" type="number" min="0" step="0.25" placeholder="0 if rainfed"></div>
         <div class="field"><label for="r-week">Preferred planting week</label>
           <select id="r-week" name="planting_week"><option value="">Not set</option></select></div>
         <div class="field"><label for="r-channel">Capture channel</label>
@@ -317,6 +353,8 @@ function renderTable(rows, filter) {
     "<td>" + (r.kebele ? esc(r.kebele) : "&ndash;") + "</td>" +
     "<td>" + esc(r.product_code) + "</td>" +
     "<td>" + fmt(r.demand_qty, 1) + "</td>" +
+    "<td>" + (r.land_size_ha ? fmt(r.land_size_ha, 2) : "&ndash;") + "</td>" +
+    "<td>" + (r.land_irrigated_ha ? fmt(r.land_irrigated_ha, 2) : "&ndash;") + "</td>" +
     "<td>" + (r.planting_week ? esc(r.planting_week) : "&ndash;") + "</td>" +
     "<td>" + esc(r.channel || "web") + "</td>" +
     '<td><span class="badge">' + esc(r.status) + "</span></td>" +
@@ -328,6 +366,35 @@ function renderStats(st) {
   document.getElementById("f-total").textContent = fmt(st.total_qty, 1);
   document.getElementById("f-districts").textContent = st.districts_covered;
   document.getElementById("f-avg").textContent = fmt(st.avg_qty, 1);
+  document.getElementById("f-land").textContent = fmt(st.total_land_ha, 1);
+  document.getElementById("f-avg-land").textContent = fmt(st.avg_land_ha, 2);
+  document.getElementById("f-irr").textContent = fmt(st.irrigated_land_ha, 1);
+  document.getElementById("f-intensity").textContent =
+    st.intensity_qtl_per_ha == null ? "\u2013" : fmt(st.intensity_qtl_per_ha, 2);
+}
+function renderForecast(data) {
+  document.getElementById("fc-note").textContent = data.assumptions.note +
+    " Household estimate: " + fmt(data.assumptions.hh_per_district) + " per district.";
+  const bd = data.by_district || [];
+  document.getElementById("c-forecast").innerHTML =
+    barChart(bd.map(d => d.district_code), bd.map(d => d.forecast_p50_qty || 0), 0, 68);
+  const wk = data.weekly || [];
+  document.getElementById("c-weekly").innerHTML =
+    barChart(wk.map(w => w.week.replace("Week ", "W")), wk.map(w => w.projected_qty || 0), 0, 80);
+  document.getElementById("fc-body").innerHTML = bd.map(d => d.products.map(pr =>
+    "<tr><td>" + esc(d.district_code) + "</td>" +
+    "<td>" + esc(pr.product_code) + "</td>" +
+    "<td>" + fmt(pr.registered_qty, 1) + "</td>" +
+    "<td>" + fmt(pr.projected_expansion_qty, 0) + "</td>" +
+    "<td>" + (pr.projected_land_qty == null ? "&ndash;" : fmt(pr.projected_land_qty, 0)) + "</td>" +
+    "<td><strong>" + fmt(pr.forecast_p50_qty, 0) + "</strong></td>" +
+    "<td>" + (pr.engine_tested_qty == null ? "&ndash;" : fmt(pr.engine_tested_qty, 0)) + "</td>" +
+    "<td>" + (pr.ratio_to_engine == null ? "&ndash;" : fmt(pr.ratio_to_engine, 2)) + "</td></tr>"
+  ).join("")).join("");
+}
+async function loadForecast() {
+  const res = await fetch("/api/forecast");
+  renderForecast(await res.json());
 }
 async function load() {
   const res = await fetch("/api/farmers");
@@ -335,6 +402,7 @@ async function load() {
   renderStats(data.stats);
   renderTable(data.rows, document.getElementById("search").value);
   drawCharts(data.stats);
+  loadForecast();
 }
 const modal = document.getElementById("modal");
 function fillSelect(id, values, placeholder) {
@@ -366,6 +434,12 @@ document.getElementById("reg-form").addEventListener("submit", async e => {
   err.style.display = "none";
   const form = e.target;
   const payload = Object.fromEntries(new FormData(form).entries());
+  const land = parseFloat(payload.land_size_ha), irr = parseFloat(payload.land_irrigated_ha);
+  if (!isNaN(land) && !isNaN(irr) && irr > land) {
+    err.textContent = "Irrigated area cannot exceed total land size.";
+    err.style.display = "block";
+    return;
+  }
   try {
     const res = await fetch("/api/farmers/register", {
       method: "POST", headers: {"Content-Type": "application/json"},
@@ -474,6 +548,15 @@ def api_farmers_csv():
     payload = fm.to_csv(fm.list_farmers())
     return Response(payload, mimetype="text/csv; charset=utf-8",
                     headers={"Content-Disposition": "attachment; filename=farmer_demand.csv"})
+
+
+@app.get("/api/forecast")
+def api_forecast():
+    hh = request.args.get("hh_per_district", default=fc.DEFAULT_HH_PER_DISTRICT, type=int)
+    hh = min(max(hh, 100), 100_000)
+    tested = fc.load_tested_numbers(DATA_DIR)
+    return jsonify(fc.forecast(fm.list_farmers(), _known_districts(),
+                               _known_products(), hh_per_district=hh, tested=tested))
 
 
 @app.get("/worksheet")

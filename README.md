@@ -113,6 +113,7 @@ demo/report view.
 | `GET /api/farmers` | Farmer registry: stats + rows (JSON) |
 | `POST /api/farmers/register` | Register farmer demand (JSON body, validated against districts/products) |
 | `GET /api/farmers/export.csv` | Registry as CSV download |
+| `GET /api/forecast` | District demand forecast derived from the registry (`?hh_per_district=` adjusts the household assumption) |
 | `GET /api/summary` | Last run summary (text) |
 | `GET /api/eval` | Evaluation JSON (M1–M3, backtests, loads) |
 | `GET /api/numbers` | Tested demand numbers per district-product |
@@ -120,10 +121,19 @@ demo/report view.
 | `GET /worksheet` | Allocation worksheet XLSX download |
 
 The dashboard's **Register farmer demand** button opens a validated form (name,
-district, product, quintals, planting week, channel); entries land in the
-`farmer_demand` SQLite table (`$DDI_DATA_DIR/farmers.db`) and refresh the stats
-and charts in place. Aggregating registrations into district pre-orders
-(`assessment` / `preorders`) for the forecasting engine is future work.
+district, product, quintals, planting week, channel, **land size in hectares and
+irrigated area**); entries land in the `farmer_demand` SQLite table
+(`$DDI_DATA_DIR/farmers.db`) and refresh the stats and charts in place.
+
+The registry feeds a bottom-up demand forecast (`webapp/forecast.py`,
+`GET /api/forecast`): registered demand per district-product is projected with
+two methods — sample expansion (registered farmers vs an assumed household
+count per woreda, demo default 5,000) and land-based intensity (estimated
+cultivated area × observed quintals-per-hectare). Their average is the forecast
+P50, shown per district-product next to the engine's tested numbers
+(`tested_numbers.csv`) and split over planting weeks. Aggregating
+registrations into district pre-orders (`assessment` / `preorders`) for the
+core forecasting engine is future work.
 
 On the free plan the disk is ephemeral: the store and the registry re-seed after
 every restart. For real pilot data, attach a persistent disk or point
